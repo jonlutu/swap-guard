@@ -28,6 +28,7 @@ import hashlib
 import http.client
 import json
 import os
+import queue
 import re
 import secrets
 import socket
@@ -296,6 +297,8 @@ class Guard:
         self.active = {}                           # id -> [client, upstream conn, cut flag]
         self.active_lock = threading.Lock()
         self.sys_seen = {}
+        self._text_q = queue.Queue()          # one ordered writer: records land in reply order
+        self._text_worker = None
         self.text_skips = {}
 
     # -- config ---------------------------------------------------------------------------
@@ -843,6 +846,30 @@ class Guard:
         d = (self.settings().get("text_log") or {}).get("dir")
         return os.path.expanduser(d) if d else os.path.join(self.state_dir, "llm-text")
 
+    def enqueue_text(self, args):
+        """Hand a finished call to the single text-log writer (keeps order; never blocks the reply)."""
+        if self._text_worker is None or not self._text_worker.is_alive():
+            self._text_worker = threading.Thread(target=self._text_loop, daemon=True, name="text-log")
+            self._text_worker.start()
+        self._text_q.put(args)
+
+    def _text_loop(self):
+        while True:
+            args = self._text_q.get()
+            try:
+                self.record_text(*args)
+            except Exception as ex:
+                print("swap-guard: text log failed: %s" % ex, file=sys.stderr, flush=True)
+            finally:
+                self._text_q.task_done()
+
+    def flush_text(self, timeout=10.0):
+        """Wait until every queued record is written (tests, clean shutdown). True when drained."""
+        end = time.time() + timeout
+        while self._text_q.unfinished_tasks and time.time() < end:
+            time.sleep(0.02)
+        return not self._text_q.unfinished_tasks
+
     def record_text(self, tid, client, model, req, raw):
         """Newest message in + reply out per chat call, secrets masked, system prompt only when it
         changes. Files are 0600 in a 0700 dir, one per day, deleted after keep_days."""
@@ -1187,12 +1214,7 @@ class Proxy(BaseHTTPRequestHandler):
                 if tid:
                     args = (tid, who[0], who[1], self._text_req, b"".join(full))
 
-                    def _bg():
-                        try:
-                            g.record_text(*args)
-                        except Exception as ex:
-                            print("swap-guard: text log failed: %s" % ex, file=sys.stderr, flush=True)
-                    threading.Thread(target=_bg, daemon=True).start()
+                    g.enqueue_text(args)
 
     do_GET = do_POST = do_PUT = do_DELETE = do_PATCH = do_OPTIONS = do_HEAD = _handle
 

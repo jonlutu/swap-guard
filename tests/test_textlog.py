@@ -22,6 +22,7 @@ class TestTextLog(ProxyBase):
                            "exclude_persona": [PERSONA[:20]]}}
 
     def records(self, wait=1.0):
+        self.g.flush_text(10)               # the single writer has written everything queued so far
         end = time.time() + wait
         while True:
             files = glob.glob(os.path.join(self.g.text_dir(), "*.jsonl"))
@@ -34,7 +35,8 @@ class TestTextLog(ProxyBase):
             time.sleep(0.05)
 
     def settle(self):
-        time.sleep(0.3)                     # text is written in a background thread after the reply
+        time.sleep(0.1)                     # let the request finish handing its record to the writer
+        self.assertTrue(self.g.flush_text(10))
 
     def test_records_newest_message_and_reply_masked(self):
         secret = "sk-" + "Z9" * 12
