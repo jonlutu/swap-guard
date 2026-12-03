@@ -4,6 +4,10 @@
 
 Swap Guard is a small OpenAI-compatible gateway that sits in front of [llama-swap](https://github.com/mostlygeek/llama-swap) and stops one app from unloading a model that another app is using right now.
 
+![A busy model protected from eviction (409), then one app halted (423) while others keep working (real run against a fake llama-swap)](docs/demo.png)
+
+*A busy model protected from eviction (409), then one app halted (423) while others keep working (real run against a fake llama-swap)*
+
 ## Why it exists
 
 On a single AI box (one GPU, or one pool of unified memory) only one or two large models fit at a time. llama-swap loads whichever model a request names, and unloads whatever is in the way. That is fine with one user. With several apps and agents sharing the box (a chat UI, a coding agent, a few background agents, scripts), any of them can ask for a different model and evict the one the others are halfway through using. The agents then fail in confusing ways: timeouts, half-finished tool loops, lost context.
@@ -156,6 +160,10 @@ curl -s -X POST 127.0.0.1:8080/swapguard/halt -d '{"action":"resume","target":"a
 - Group handling mirrors llama-swap's `groups` semantics (`swap`, `exclusive`, `persistent`). Other routing features of llama-swap are not modelled; unknown models are treated as evictions (fail-safe).
 - The date note uses the guard's local time zone.
 - Python's `ThreadingHTTPServer` is fine for a handful of local apps, not for high request rates.
+
+## Stories
+
+- [Why every model call in my lab is logged — and what I deliberately don't log](docs/stories/logging-every-prompt.md)
 
 ## How this was built
 
