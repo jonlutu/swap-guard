@@ -1,0 +1,120 @@
+# Swap Guard example config. Copy to ~/.config/swap-guard/config.yaml (or point
+# SWAP_GUARD_CONFIG at it). The file is re-read automatically when it changes; only
+# `listen`, `upstream` and `state_dir` need a restart. Every section is optional.
+# A .yaml file needs PyYAML; config.example.json is the same thing as plain JSON.
+
+listen: "127.0.0.1:8080"        # where your apps send OpenAI-compatible requests
+upstream: "127.0.0.1:8079"      # where llama-swap really listens
+# state_dir: ~/.local/state/swap-guard   # default: $SWAP_GUARD_STATE_DIR or $XDG_STATE_HOME/swap-guard
+
+# ---- The swap decision ----------------------------------------------------------------
+mode: smart                     # smart: block evictions of a busy/recent model
+                                # pin:   block every eviction (override header still works)
+                                # off:   forward everything (decisions are still logged)
+quiet_minutes: 10               # a resident model "owns" the box until it has been idle this long
+
+# Swap groups. Point at llama-swap's own config so the guard knows which models are
+# persistent sidecars (never evicted) and which non-exclusive groups only swap among
+# themselves. Without this every model counts as one big swapping group (the safe default).
+llama_swap_config: ~/.config/llama-swap/config.yaml
+# ...or describe the groups inline, in llama-swap's format:
+# groups:
+#   main:   {swap: true, exclusive: false, members: [big-model-a, big-model-b]}
+#   side:   {swap: true, exclusive: false, members: [small-coder, small-chat]}
+#   always: {persistent: true, swap: false, members: [embedder]}
+
+group_quiet_minutes:            # per-group quiet time (0 = block only while it is answering)
+  side: 0
+
+block_hint: ""                  # extra sentence appended to 409 messages, e.g. where to switch models
+
+# ---- Naming clients ---------------------------------------------------------------------
+# An `X-Client: <name>` header always wins. Otherwise the first matching rule names the
+# client; otherwise the first 60 chars of the User-Agent. Names are what every per-app
+# setting below matches against (case-insensitive substring).
+client_header: X-Client
+client_rules:
+  # Give each agent its own API key like "Bearer agent-<name>" -> "Agent <name>"
+  - {header: Authorization, prefix: "Bearer agent-", name: "Agent {suffix}"}
+  - {header: User-Agent, contains: "opencode", name: "Coding agent"}
+  - {header: User-Agent, regex: "^MyChatUI/(?P<ver>[0-9.]+)", name: "Chat UI"}
+  - {header: User-Agent, contains: ["python-requests"], name: "Scripts"}
+
+# ---- Priority on a shared model -------------------------------------------------------------
+# While a "first" client is answering, "background" clients wait (max max_wait_s) and at
+# most background_max of them run on the model at once, so they never fill every slot.
+priority:
+  on: false
+  models: [big-model-a]
+  first: ["Chat UI"]
+  background: ["Agent nightly", "Scripts"]
+  background_max: 1
+  max_wait_s: 120
+
+# ---- Thinking (reasoning) per app -----------------------------------------------------------
+# For models whose server default is thinking OFF (e.g. llama-server with a Qwen3-style
+# template): listed apps get chat_template_kwargs.enable_thinking=true plus a hard cap
+# (thinking_budget_tokens). An app that sets these itself is left alone.
+thinking:
+  on: false
+  models: [big-model-a]
+  levels: {off: 0, light: 512, medium: 1500, deep: 4000}
+  default: "off"
+  apps:                          # first match wins; a number is a cap in tokens
+    - ["Chat UI", light]
+    - ["Agent", medium]
+    - ["Scripts", "off"]
+  # Virtual models: the same loaded model with thinking on, no extra RAM. Shown in /v1/models.
+  alias_target: big-model-a
+  aliases:
+    big-model-a-think: medium
+    big-model-a-deep: deep
+  effort_apps: ["Chat UI"]       # map OpenAI `reasoning_effort` from these apps to a level
+  reasoning_object_apps: []      # apps that send {"reasoning": {"enabled", "effort"}}; none/minimal = no choice
+  effort_map: {none: "off", minimal: "off", low: light, medium: medium, high: deep}
+  step_aware:                    # a call that follows a tool result thinks at a lower level
+    on: false
+    apps: ["Agent"]
+    continuation: light
+
+# Hard ceilings per model (only lowers or adds limits).
+model_caps:
+  # big-model-b: {thinking: 4000, max_tokens: 8192}
+
+# Unload these models after N minutes without real requests (status polls do not count).
+idle_unload:
+  # big-model-b: 15
+
+# ---- Date / clock note ----------------------------------------------------------------------
+# Models assume their training year. system_apps: one line at the top of the system prompt.
+# message_apps: a "[clock: ...]" tag in front of the newest user message instead, which keeps
+# the prompt cache of long agent prompts. sticky: old messages keep the tag they first got.
+date_note:
+  system_apps: ["Chat UI"]
+  message_apps: ["Agent"]
+  sticky: true
+  # template: "Today's date is {date} (local time {time}, {tz})."
+
+# ---- Text log ---------------------------------------------------------------------------------
+# Newest message in + reply out per chat call, secrets masked (best effort), system prompt
+# only when it changes. One 0600 JSONL file per day in a 0700 dir, deleted after keep_days.
+text_log:
+  on: false
+  keep_days: 30
+  # dir: ~/.local/state/swap-guard/llm-text
+  exclude_clients: []            # exact client names never written
+  exclude_persona: []            # substrings of a system prompt / first messages never written,
+                                 # e.g. ["You are my private journal"]; counted in /swapguard/status
+
+# ---- Halt switch notifications (off by default) --------------------------------------------
+# Secrets never live in this file: they come from environment variables or a token file.
+notify:
+  on: false
+  webhook_url_env: SWAP_GUARD_WEBHOOK_URL     # POSTs {"text", "event", "target", "cut"} as JSON
+  telegram:
+    token_env: SWAP_GUARD_TELEGRAM_TOKEN
+    # token_file: ~/.config/swap-guard/telegram.token
+    chat_id_env: SWAP_GUARD_TELEGRAM_CHAT_ID
+
+# If this environment variable is set, POST /swapguard/halt needs header X-Swap-Guard-Token.
+admin_token_env: SWAP_GUARD_ADMIN_TOKEN

@@ -1,0 +1,23 @@
+{
+  "listen": "127.0.0.1:8080",
+  "upstream": "127.0.0.1:8079",
+  "mode": "smart",
+  "quiet_minutes": 10,
+  "groups": {
+    "main": {"swap": true, "exclusive": false, "members": ["big-model-a", "big-model-b"]},
+    "side": {"swap": true, "exclusive": false, "members": ["small-coder", "small-chat"]},
+    "always": {"persistent": true, "swap": false, "members": ["embedder"]}
+  },
+  "group_quiet_minutes": {"side": 0},
+  "client_rules": [
+    {"header": "Authorization", "prefix": "Bearer agent-", "name": "Agent {suffix}"},
+    {"header": "User-Agent", "contains": "opencode", "name": "Coding agent"}
+  ],
+  "priority": {"on": false, "models": ["big-model-a"], "first": ["Chat UI"], "background": ["Agent nightly"],
+               "background_max": 1, "max_wait_s": 120},
+  "thinking": {"on": false, "models": ["big-model-a"], "levels": {"off": 0, "light": 512, "medium": 1500, "deep": 4000},
+               "default": "off", "apps": [["Chat UI", "light"], ["Agent", "medium"]]},
+  "date_note": {"system_apps": ["Chat UI"], "message_apps": ["Agent"], "sticky": true},
+  "text_log": {"on": false, "keep_days": 30, "exclude_clients": [], "exclude_persona": []},
+  "notify": {"on": false}
+}

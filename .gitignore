@@ -1,0 +1,10 @@
+__pycache__/
+*.py[cod]
+*.log
+*.jsonl
+state/
+*.state.json
+halt.json
+config.yaml
+config.json
+.venv/
