@@ -1,0 +1,30 @@
+# systemd --user unit for Swap Guard.
+#   mkdir -p ~/.config/systemd/user ~/.config/swap-guard
+#   cp deploy/swap-guard.service ~/.config/systemd/user/
+#   cp config.example.yaml ~/.config/swap-guard/config.yaml   # then edit it
+#   systemctl --user daemon-reload && systemctl --user enable --now swap-guard
+#   loginctl enable-linger "$USER"    # optional: keep running when you are logged out
+#
+# Move llama-swap to the upstream port first (e.g. `llama-swap --listen 127.0.0.1:8079`)
+# so Swap Guard can take the port your apps already use.
+[Unit]
+Description=Swap Guard - gatekeeper in front of llama-swap
+After=network.target llama-swap.service
+Wants=llama-swap.service
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 %h/swap-guard/swap_guard.py
+Environment=PYTHONUNBUFFERED=1
+# Environment=SWAP_GUARD_CONFIG=%h/.config/swap-guard/config.yaml
+# Environment=SWAP_GUARD_STATE_DIR=%h/.local/state/swap-guard
+# Secrets belong in a separate 0600 file, not in this unit:
+# EnvironmentFile=-%h/.config/swap-guard/secrets.env
+Restart=on-failure
+RestartSec=2
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=default.target
